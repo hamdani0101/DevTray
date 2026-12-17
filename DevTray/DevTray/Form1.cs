@@ -13,13 +13,15 @@ namespace DevTray
         private const string nameController = "Dev Server Controller";
         NotifyIcon tray;
         ContextMenuStrip menu;
+        ToolStripMenuItem phpMenu;
         Timer statusTimer;
 
         Icon iconGreen;
         Icon iconYellow;
         Icon iconRed;
 
-        int activePhpPort = 9082;
+        int activePhpPort = 0;
+        string activePhpPath = null;
         string cachedPhpStatus = "OFF";
         DateTime lastPhpCheck = DateTime.MinValue;
         static StatusForm statusForm;
@@ -48,7 +50,7 @@ namespace DevTray
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string iconDir = Path.Combine(baseDir, "icons");
 
-            // Initialize status form first
+            // Initialize status form
             statusForm = new StatusForm();
 
             // Load tray icons
@@ -61,8 +63,8 @@ namespace DevTray
                 Icon = SystemIcons.Application,
                 Visible = true,
                 Text = nameController.Length > 63
-                        ? nameController.Substring(0, 63)
-                        : nameController
+                    ? nameController.Substring(0, 63)
+                    : nameController
             };
 
             menu = new ContextMenuStrip();
@@ -103,27 +105,8 @@ namespace DevTray
 
             menu.Items.Add(new ToolStripSeparator());
 
-            // PHP version selector
-            ToolStripMenuItem phpMenu = new ToolStripMenuItem("Switch PHP");
-
-            phpMenu.DropDownItems.Add(
-                "PHP 8.4",
-                null,
-                (s, e) => SwitchPHP(@"C:\server\php\php84\php-cgi.exe", 9084)
-            );
-
-            phpMenu.DropDownItems.Add(
-                "PHP 8.2",
-                null,
-                (s, e) => SwitchPHP(@"C:\server\php\php82\php-cgi.exe", 9082)
-            );
-
-            phpMenu.DropDownItems.Add(
-                "PHP 7.3",
-                null,
-                (s, e) => SwitchPHP(@"C:\server\php\php73\php-cgi.exe", 9073)
-            );
-
+            // Automatically detect installed PHP versions
+            phpMenu = CreatePhpMenu();
             menu.Items.Add(phpMenu);
 
             menu.Items.Add(new ToolStripSeparator());
@@ -152,14 +135,151 @@ namespace DevTray
             statusTimer.Start();
         }
 
-        private Icon LoadIcon(string path)
+
+        private ToolStripMenuItem CreatePhpMenu()
         {
-            if (File.Exists(path))
+            ToolStripMenuItem result =
+                new ToolStripMenuItem("Switch PHP");
+
+            PopulatePhpMenu(result);
+
+            return result;
+        }
+
+        private void PopulatePhpMenu(ToolStripMenuItem phpMenu)
+        {
+            phpMenu.DropDownItems.Clear();
+
+            string phpRoot = Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory,
+                "bin",
+                "php"
+            );
+
+            if (!Directory.Exists(phpRoot))
             {
-                return new Icon(path);
+                phpMenu.DropDownItems.Add(
+                    "PHP directory not found"
+                ).Enabled = false;
+            }
+            else
+            {
+                string[] directories =
+                    Directory.GetDirectories(phpRoot);
+
+                Array.Sort(directories, delegate (string a, string b)
+                {
+                    return String.Compare(
+                        b,
+                        a,
+                        StringComparison.OrdinalIgnoreCase
+                    );
+                });
+
+                int detected = 0;
+
+                foreach (string directory in directories)
+                {
+                    string folderName = Path.GetFileName(directory);
+
+                    if (!folderName.StartsWith(
+                        "php",
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    string versionCode = folderName.Substring(3);
+
+                    int versionNumber;
+
+                    if (!int.TryParse(versionCode, out versionNumber))
+                        continue;
+
+                    string phpCgi = Path.Combine(
+                        directory,
+                        "php-cgi.exe"
+                    );
+
+                    if (!File.Exists(phpCgi))
+                        continue;
+
+                    int port = 9000 + versionNumber;
+
+                    string version = versionCode.Length == 2
+                        ? versionCode.Substring(0, 1) + "." +
+                          versionCode.Substring(1, 1)
+                        : versionCode;
+
+                    ToolStripMenuItem item =
+                        new ToolStripMenuItem("PHP " + version);
+
+                    // Highlight active PHP
+                    item.Checked = activePhpPath != null &&
+                        String.Equals(
+                            activePhpPath,
+                            phpCgi,
+                            StringComparison.OrdinalIgnoreCase
+                        );
+
+                    item.Click += delegate (object sender, EventArgs e)
+                    {
+                        SwitchPHP(phpCgi, port);
+
+                        PopulatePhpMenu(phpMenu);
+                    };
+
+                    phpMenu.DropDownItems.Add(item);
+
+                    detected++;
+                }
+
+                if (detected == 0)
+                {
+                    phpMenu.DropDownItems.Add(
+                        "No PHP versions found"
+                    ).Enabled = false;
+                }
             }
 
-            return SystemIcons.Application;
+            // Refresh option
+            phpMenu.DropDownItems.Add(
+                new ToolStripSeparator()
+            );
+
+            ToolStripMenuItem refreshItem =
+                new ToolStripMenuItem("Refresh PHP Versions");
+
+            refreshItem.Click += delegate (object sender, EventArgs e)
+            {
+                PopulatePhpMenu(phpMenu);
+            };
+
+            phpMenu.DropDownItems.Add(refreshItem);
+        }
+
+        private Icon LoadIcon(string path)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    using (Icon original = new Icon(path))
+                    {
+                        return (Icon)original.Clone();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Cannot load icon:\n" + path +
+                    "\n\n" + ex.Message,
+                    "DevTray Icon Error"
+                );
+            }
+
+            return (Icon)SystemIcons.Application.Clone();
         }
 
         void ShowStatusForm()
@@ -173,12 +293,22 @@ namespace DevTray
 
         void RunBat(string file)
         {
-            string fullPath = System.IO.Path.Combine(
-                @"C:\server\control", file);
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
 
-            if (!System.IO.File.Exists(fullPath))
+            string fullPath = Path.Combine(
+                baseDir,
+                "scripts",
+                file
+            );
+
+            if (!File.Exists(fullPath))
             {
-                MessageBox.Show("File tidak ditemukan:\n" + fullPath);
+                MessageBox.Show(
+                    "File not found:\n" + fullPath,
+                    "DevTray",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error
+                );
                 return;
             }
 
@@ -186,6 +316,7 @@ namespace DevTray
             {
                 FileName = "cmd.exe",
                 Arguments = "/c \"" + fullPath + "\"",
+                WorkingDirectory = Path.GetDirectoryName(fullPath),
                 UseShellExecute = false,
                 CreateNoWindow = true
             });
@@ -308,28 +439,20 @@ namespace DevTray
 
         string GetActivePhpVersion()
         {
-            if (GetPidByPort(9082) != -1)
-            {
-                var v = GetPhpVersion(@"C:\server\php\php82\php-cgi.exe");
-                if (v != null) return "PHP " + v;
-                return "PHP 8.2";
-            }
+            if (activePhpPath == null)
+                return "OFF";
 
-            if (GetPidByPort(9073) != -1)
-            {
-                var v = GetPhpVersion(@"C:\server\php\php73\php-cgi.exe");
-                if (v != null) return "PHP " + v;
-                return "PHP 7.3";
-            }
+            int pid = GetPidByPort(activePhpPort);
 
-            if (GetPidByPort(9084) != -1)
-            {
-                var v = GetPhpVersion(@"C:\server\php\php84\php-cgi.exe");
-                if (v != null) return "PHP " + v;
-                return "PHP 8.4";
-            }
+            if (pid == -1)
+                return "OFF";
 
-            return "OFF";
+            string version = GetPhpVersion(activePhpPath);
+
+            if (version != null)
+                return "PHP " + version;
+
+            return "PHP Running";
         }
 
         string GetGlobalStatus(bool mysql, bool php, bool nginx)
@@ -413,18 +536,58 @@ namespace DevTray
 
         void SwitchPHP(string path, int port)
         {
-            foreach (Process p in Process.GetProcessesByName("php-cgi"))
-                p.Kill();
-
-            activePhpPort = port;
-
-            Process.Start(new ProcessStartInfo
+            if (!File.Exists(path))
             {
-                FileName = path,
-                Arguments = "-b 127.0.0.1:" + port,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            });
+                MessageBox.Show(
+                    "PHP executable not found:\n" + path,
+                    "DevTray"
+                );
+                return;
+            }
+
+            try
+            {
+                // Stop existing PHP-CGI processes
+                foreach (Process p in Process.GetProcessesByName("php-cgi"))
+                {
+                    p.Kill();
+                    p.WaitForExit(3000);
+                    p.Dispose();
+                }
+
+                // Start selected PHP version
+                Process phpProcess = Process.Start(
+                    new ProcessStartInfo
+                    {
+                        FileName = path,
+                        Arguments = "-b 127.0.0.1:" + port,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WorkingDirectory = Path.GetDirectoryName(path)
+                    }
+                );
+
+                activePhpPath = path;
+                activePhpPort = port;
+
+                cachedPhpStatus = "OFF";
+                lastPhpCheck = DateTime.MinValue;
+
+                MessageBox.Show(
+                    "PHP switched successfully.\n\n" +
+                    "Executable: " + path +
+                    "\nPort: " + port +
+                    "\nPID: " + phpProcess.Id,
+                    "DevTray"
+                );
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    "Failed to switch PHP:\n" + ex.Message,
+                    "DevTray"
+                );
+            }
         }
 
         private void ExitApp()
