@@ -43,68 +43,125 @@ namespace DevTray
             Instance.SwitchPHP(path, port);
         }
 
-
-        void InitTray()
+        private void InitTray()
         {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string iconDir = Path.Combine(baseDir, "icons");
+
+            // Initialize status form first
+            statusForm = new StatusForm();
+
+            // Load tray icons
+            iconGreen = LoadIcon(Path.Combine(iconDir, "green.ico"));
+            iconYellow = LoadIcon(Path.Combine(iconDir, "yellow.ico"));
+            iconRed = LoadIcon(Path.Combine(iconDir, "red.ico"));
+
             tray = new NotifyIcon
             {
                 Icon = SystemIcons.Application,
                 Visible = true,
-                Text = nameController
+                Text = nameController.Length > 63
+                        ? nameController.Substring(0, 63)
+                        : nameController
             };
-
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-
-            iconGreen = new Icon(Path.Combine(baseDir, "icons", "green.ico"));
-            iconYellow = new Icon(Path.Combine(baseDir, "icons", "yellow.ico"));
-            iconRed = new Icon(Path.Combine(baseDir, "icons", "red.ico"));
 
             menu = new ContextMenuStrip();
 
-            menu.Items.Add("▶ Start All", null, (s, e) => RunBat("start-all.bat"));
-            menu.Items.Add("⏹ Stop All", null, (s, e) => RunBat("stop-all.bat"));
-            menu.Items.Add(new ToolStripSeparator());
-
-            menu.Items.Add("Start MySQL", null, (s, e) => StartService("MySQL-Dev"));
-            menu.Items.Add("Stop MySQL", null, (s, e) => StopService("MySQL-Dev"));
-            menu.Items.Add(new ToolStripSeparator());
-
-            ToolStripMenuItem phpMenu = new ToolStripMenuItem("Switch PHP");
-            phpMenu.DropDownItems.Add("PHP 8.4", null,
-                (s, e) => SwitchPHP(@"C:\server\php\php84\php-cgi.exe", 9084));
-            phpMenu.DropDownItems.Add("PHP 8.2", null,
-                (s, e) => SwitchPHP(@"C:\server\php\php82\php-cgi.exe", 9082));
-            phpMenu.DropDownItems.Add("PHP 7.3", null,
-                (s, e) => SwitchPHP(@"C:\server\php\php73\php-cgi.exe", 9073));
-
-            menu.Items.Add(phpMenu);
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Exit", null, (s, e) => ExitApp());
-            menu.Items.Insert(0, new ToolStripMenuItem(
+            menu.Items.Add(
                 "Open Control Panel",
                 null,
-                (s, e) => {
-                    ShowStatusForm();
-                }
-            ));
+                (s, e) => ShowStatusForm()
+            );
 
+            menu.Items.Add(new ToolStripSeparator());
+
+            menu.Items.Add(
+                "▶ Start All",
+                null,
+                (s, e) => RunBat("start-all.bat")
+            );
+
+            menu.Items.Add(
+                "⏹ Stop All",
+                null,
+                (s, e) => RunBat("stop-all.bat")
+            );
+
+            menu.Items.Add(new ToolStripSeparator());
+
+            menu.Items.Add(
+                "Start MySQL",
+                null,
+                (s, e) => StartService("MySQL-Dev")
+            );
+
+            menu.Items.Add(
+                "Stop MySQL",
+                null,
+                (s, e) => StopService("MySQL-Dev")
+            );
+
+            menu.Items.Add(new ToolStripSeparator());
+
+            // PHP version selector
+            ToolStripMenuItem phpMenu = new ToolStripMenuItem("Switch PHP");
+
+            phpMenu.DropDownItems.Add(
+                "PHP 8.4",
+                null,
+                (s, e) => SwitchPHP(@"C:\server\php\php84\php-cgi.exe", 9084)
+            );
+
+            phpMenu.DropDownItems.Add(
+                "PHP 8.2",
+                null,
+                (s, e) => SwitchPHP(@"C:\server\php\php82\php-cgi.exe", 9082)
+            );
+
+            phpMenu.DropDownItems.Add(
+                "PHP 7.3",
+                null,
+                (s, e) => SwitchPHP(@"C:\server\php\php73\php-cgi.exe", 9073)
+            );
+
+            menu.Items.Add(phpMenu);
+
+            menu.Items.Add(new ToolStripSeparator());
+
+            menu.Items.Add(
+                "Exit",
+                null,
+                (s, e) => ExitApp()
+            );
 
             tray.ContextMenuStrip = menu;
-            tray.DoubleClick += (s, e) =>
-            {
-                ShowStatusForm();
-            };
 
+            tray.DoubleClick += (s, e) => ShowStatusForm();
+
+            // Hide main window
             ShowInTaskbar = false;
             WindowState = FormWindowState.Minimized;
 
-            statusTimer = new Timer();
-            statusTimer.Interval = 2000;
+            // Monitor services
+            statusTimer = new System.Windows.Forms.Timer
+            {
+                Interval = 2000
+            };
+
             statusTimer.Tick += (s, e) => UpdateStatus();
             statusTimer.Start();
-
-            statusForm = new StatusForm();
         }
+
+        private Icon LoadIcon(string path)
+        {
+            if (File.Exists(path))
+            {
+                return new Icon(path);
+            }
+
+            return SystemIcons.Application;
+        }
+
         void ShowStatusForm()
         {
             if (statusForm == null || statusForm.IsDisposed)
@@ -370,33 +427,28 @@ namespace DevTray
             });
         }
 
-        void ExitApp()
+        private void ExitApp()
         {
-            isExiting = true;
+            statusTimer?.Stop();
+            statusTimer?.Dispose();
 
-            // STOP TIMER DULU
-            if (statusTimer != null)
-            {
-                statusTimer.Stop();
-                statusTimer.Dispose();
-                statusTimer = null;
-            }
-
-            // HIDE & DISPOSE FORM
-            if (statusForm != null)
-            {
-                statusForm.Hide();
-                statusForm.Dispose();
-                statusForm = null;
-            }
-
-            // DISPOSE TRAY (INI PALING PENTING)
             if (tray != null)
             {
                 tray.Visible = false;
                 tray.Dispose();
                 tray = null;
             }
+
+            menu?.Dispose();
+            menu = null;
+
+            statusForm?.Close();
+            statusForm?.Dispose();
+            statusForm = null;
+
+            iconGreen?.Dispose();
+            iconYellow?.Dispose();
+            iconRed?.Dispose();
 
             Application.Exit();
         }
