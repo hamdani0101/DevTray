@@ -61,8 +61,8 @@ namespace DevTray
                 Icon = SystemIcons.Application,
                 Visible = true,
                 Text = nameController.Length > 63
-                    ? nameController[..63]
-                    : nameController
+                        ? nameController.Substring(0, 63)
+                        : nameController
             };
 
             menu = new ContextMenuStrip();
@@ -104,7 +104,7 @@ namespace DevTray
             menu.Items.Add(new ToolStripSeparator());
 
             // PHP version selector
-            ToolStripMenuItem phpMenu = new("Switch PHP");
+            ToolStripMenuItem phpMenu = new ToolStripMenuItem("Switch PHP");
 
             phpMenu.DropDownItems.Add(
                 "PHP 8.4",
